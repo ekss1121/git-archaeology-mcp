@@ -60,7 +60,7 @@ changed — exactly the answer "why is this written this way?" needs.
 
 | Tool | What it answers |
 | --- | --- |
-| `why_code(file, start_line, end_line)` | "Why is this code written this way?" — blame grouped by commit, most relevant commit called out |
+| `why_code(file, start_line, end_line, trace_moves?)` | "Why is this code written this way?" — blame grouped by commit, most relevant commit called out |
 | `file_story(file)` | "Where did this file come from?" — created when/by whom, rename chain, total commits, top authors, latest change |
 | `commit_story(sha)` | "What happened in this commit?" — full message, diff stat, parents, PR/issue/URL references extracted |
 | `who_knows(path)` | "Who should I ask about this code?" — contributors ranked by commits and by lines currently owned, with last-active dates |
@@ -122,19 +122,26 @@ Then just ask:
   than attributed to a commit.
 - Shallow clones are detected and flagged in results — the creation
   commit and rename chain may be incomplete there.
-- Blame (in `why_code` and `who_knows`) ignores whitespace-only changes,
-  traces moved or copied lines back to the commit that originally wrote
-  them (`git blame -w -M -C`), and skips the commits listed in
-  `.git-blame-ignore-revs` when that file exists — so mass reformats and
-  import reorders don't get credited as "the reason" for your code.
+- Blame (in `why_code` and `who_knows`) ignores whitespace-only changes
+  and skips the commits listed in `.git-blame-ignore-revs` when that file
+  exists — so mass reformats and import reorders don't get credited as
+  "the reason" for your code. On Django's `query.py` this moves 406 of
+  431 lines away from formatting commits.
+- `why_code(..., trace_moves=true)` additionally traces moved or copied
+  lines back to the commit that originally wrote them (`-M -C`). It is
+  off by default: for "why does this look like this now?" the commit that
+  moved or inlined the code is usually the answer, and move detection
+  makes blame 2–3× slower on large files.
+- Commit message excerpts drop `git-svn-id:` trailers left by SVN
+  migrations.
 - Author identities go through `.mailmap`, so one person committing under
   several emails is counted once.
 - Renames are handled consistently: `file_story` and `who_knows` (for a
   file) follow a file across renames, and `hotspots` and `coupled_files`
   count a file's pre-rename commits under its current name.
 - `coupled_files` measures every count over one window of history — from
-  the target file's oldest analysed commit (at most its last 200) to
-  HEAD — so the Jaccard numerator and denominator cover the same commits.
+  the target file's oldest analysed commit (at most its last 200, found
+  within the most recent 20,000 commits) to HEAD — so the Jaccard numerator and denominator cover the same commits.
   The result reports that window.
 - Merge commits contribute no file list to `hotspots` or `coupled_files`
   (matching `git log` behavior), so coupling through merges is not counted.

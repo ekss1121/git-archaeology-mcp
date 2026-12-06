@@ -244,16 +244,22 @@ def blame_ignore_revs_file(root: str) -> str | None:
 
 
 def blame(root: str, rel: str, start: int | None = None,
-          end: int | None = None) -> list[dict]:
+          end: int | None = None, trace_moves: bool = False) -> list[dict]:
     """Blame a file (or line range) the way a human doing archaeology
-    would want it: whitespace-only changes ignored (-w), and lines that
-    were moved or copied — within the file or from other files changed
-    in the same commit — attributed to the commit that originally wrote
-    them (-M -C) rather than to the commit that moved them. Commits
+    would want it: whitespace-only changes are ignored (-w), and commits
     listed in .git-blame-ignore-revs (mass reformats, import reorders)
     are skipped when that file exists; a `blame.ignoreRevsFile` setting
-    in the repo's own config is honored by git itself."""
-    base = ["blame", "--porcelain", "-w", "-M", "-C"]
+    in the repo's own config is honored by git itself.
+
+    With trace_moves=True, lines moved or copied — within the file or
+    from other files changed in the same commit — are attributed to the
+    commit that originally wrote them (-M -C). That answers "who first
+    wrote this?" but not "why does it look like this now?": a refactor
+    that inlined a helper gets split across the helper's old commits.
+    It also makes blame 2-3x slower on large files, so it is opt-in."""
+    base = ["blame", "--porcelain", "-w"]
+    if trace_moves:
+        base += ["-M", "-C"]
     tail: list[str] = []
     if start is not None and end is not None:
         tail += ["-L", f"{start},{end}"]

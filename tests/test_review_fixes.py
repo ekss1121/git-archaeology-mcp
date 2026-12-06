@@ -74,8 +74,23 @@ def test_why_code_traces_code_moved_between_files(repo):
     _commit(path, {"helpers.py": "maximum_backoff_seconds = 60\n",
                    "retry.py": "from helpers import *\n\n" + block},
             "Move backoff into retry.py", BOB, "2026-05-02 10:00:00 +0000")
-    result = server.why_code("retry.py", 3, 5, repo_path=root)
-    assert result["most_relevant_commit"]["sha"] == origin
+    moved = server.why_code("retry.py", 3, 5, repo_path=root)
+    # Default: credit the commit that put the code here.
+    assert moved["most_relevant_commit"]["sha"] != origin
+    assert moved["blame_options"]["trace_moves"] is False
+    traced = server.why_code("retry.py", 3, 5, repo_path=root,
+                             trace_moves=True)
+    assert traced["most_relevant_commit"]["sha"] == origin
+    assert traced["blame_options"]["trace_moves"] is True
+
+
+def test_coupled_files_scans_past_log_cap(repo, monkeypatch):
+    # The co-change scan has its own (larger) cap, independent of the
+    # cap other log-based tools use.
+    monkeypatch.setattr(server, "MAX_LOG_COMMITS", 2)
+    result = server.coupled_files("main.py", repo_path=repo["root"])
+    assert result["window"]["commits_scanned"] == 7
+    assert result["commits_touching_file"] == 4
 
 
 # --- coupled_files: one consistent window ------------------------------------------

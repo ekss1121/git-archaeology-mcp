@@ -65,3 +65,14 @@ def test_body_excerpt_truncates():
     assert archaeology.body_excerpt("x" * 600).endswith("…")
     assert archaeology.body_excerpt("short") == "short"
     assert archaeology.body_excerpt("") == ""
+
+
+def test_body_excerpt_drops_git_svn_trailer():
+    body = (
+        "Fixed a bug in the date lookup.\n\n"
+        "git-svn-id: http://code.djangoproject.com/svn/django/trunk@3092 "
+        "bcc190cf-cafb-0310-a4f2-bffc1f526a37\n"
+    )
+    assert archaeology.body_excerpt(body) == "Fixed a bug in the date lookup."
+    assert archaeology.body_excerpt(
+        "git-svn-id: http://example.com/svn/trunk@1 abc\n") == ""

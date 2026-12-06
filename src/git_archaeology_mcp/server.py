@@ -31,6 +31,7 @@ MAX_BLAME_RANGE = 500        # lines per why_code call
 MAX_BLAME_FILE = 20_000      # lines blamed for ownership stats
 MAX_LOG_COMMITS = 5_000      # commits scanned by log-based tools
 MAX_COCHANGE_COMMITS = 200   # commits inspected for coupled_files
+MAX_COCHANGE_SCAN = 20_000   # history scanned to find those commits
 MAX_FILES_PER_COMMIT = 50    # files listed per commit_story
 
 
@@ -65,15 +66,19 @@ def why_code(
     start_line: int,
     end_line: int,
     repo_path: str | None = None,
+    trace_moves: bool = False,
 ) -> dict:
     """Explain why a range of code looks the way it does: blame the
     lines, group them by commit, and return each commit's author, date,
     subject, and message excerpt — plus the single most relevant commit
     (the one that owns the most lines in the range). Whitespace-only
-    changes are ignored, moved/copied lines are traced to the commit
-    that originally wrote them, and commits listed in
-    .git-blame-ignore-revs are skipped. Uncommitted working tree lines
-    are reported as "uncommitted"."""
+    changes are ignored and commits listed in .git-blame-ignore-revs
+    (mass reformats) are skipped. Set trace_moves=true to attribute
+    moved/copied lines to the commit that originally wrote them —
+    useful for "who first wrote this?", but for "why does it look like
+    this now?" the default (credit the commit that moved it) is usually
+    the better answer. Uncommitted working tree lines are reported as
+    "uncommitted"."""
 
     def go(root: str) -> dict:
         if start_line < 1:
@@ -93,7 +98,8 @@ def why_code(
                          f"archaeology is not available for it."
             }
         try:
-            lines = gitlog.blame(root, rel, start_line, end_line)
+            lines = gitlog.blame(root, rel, start_line, end_line,
+                                 trace_moves=trace_moves)
         except gitlog.GitError as exc:
             raise ValueError(
                 f"Could not blame {rel}:{start_line}-{end_line} — the "
@@ -145,7 +151,7 @@ def why_code(
             },
             "blame_options": {
                 "ignore_whitespace": True,
-                "detect_moves_and_copies": True,
+                "trace_moves": trace_moves,
                 "ignore_revs_file": (
                     gitlog.IGNORE_REVS_FILE
                     if gitlog.blame_ignore_revs_file(root) else None
@@ -453,7 +459,10 @@ def coupled_files(
     def go(root: str) -> dict:
         rel = gitlog.repo_relative(root, file)
         _require_file(root, rel)
-        changes = gitlog.log_file_changes(root, [], MAX_LOG_COMMITS)
+        # A single `git log` pass is cheap (~2s for 10k commits on
+        # Django), so scan deep enough that rarely-changed files in big
+        # repos still reach their MAX_COCHANGE_COMMITS sample.
+        changes = gitlog.log_file_changes(root, [], MAX_COCHANGE_SCAN)
         # Newest first: the window ends at the target's
         # MAX_COCHANGE_COMMITS-th most recent commit.
         window_end = len(changes)
@@ -502,7 +511,7 @@ def coupled_files(
                 "commits_scanned": len(window),
                 "oldest_commit": archaeology.short_sha(oldest) if oldest else None,
                 "covers_full_history": window_end == len(changes)
-                                       and len(changes) < MAX_LOG_COMMITS,
+                                       and len(changes) < MAX_COCHANGE_SCAN,
             },
             "coupled_files": coupled,
             "note": "Counts (including total_commits) are measured over "
