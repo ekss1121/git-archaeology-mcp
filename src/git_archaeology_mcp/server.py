@@ -17,6 +17,7 @@ that produced it, with the single most relevant commit called out.
 
 from __future__ import annotations
 
+import os
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
@@ -30,6 +31,7 @@ MAX_BLAME_RANGE = 500        # lines per why_code call
 MAX_BLAME_FILE = 20_000      # lines blamed for ownership stats
 MAX_LOG_COMMITS = 5_000      # commits scanned by log-based tools
 MAX_COCHANGE_COMMITS = 200   # commits inspected for coupled_files
+MAX_COCHANGE_SCAN = 20_000   # history scanned to find those commits
 MAX_FILES_PER_COMMIT = 50    # files listed per commit_story
 
 
@@ -64,12 +66,19 @@ def why_code(
     start_line: int,
     end_line: int,
     repo_path: str | None = None,
+    trace_moves: bool = False,
 ) -> dict:
     """Explain why a range of code looks the way it does: blame the
     lines, group them by commit, and return each commit's author, date,
     subject, and message excerpt — plus the single most relevant commit
-    (the one that owns the most lines in the range). Uncommitted working
-    tree lines are reported as "uncommitted"."""
+    (the one that owns the most lines in the range). Whitespace-only
+    changes are ignored and commits listed in .git-blame-ignore-revs
+    (mass reformats) are skipped. Set trace_moves=true to attribute
+    moved/copied lines to the commit that originally wrote them —
+    useful for "who first wrote this?", but for "why does it look like
+    this now?" the default (credit the commit that moved it) is usually
+    the better answer. Uncommitted working tree lines are reported as
+    "uncommitted"."""
 
     def go(root: str) -> dict:
         if start_line < 1:
@@ -89,7 +98,8 @@ def why_code(
                          f"archaeology is not available for it."
             }
         try:
-            lines = gitlog.blame(root, rel, start_line, end_line)
+            lines = gitlog.blame(root, rel, start_line, end_line,
+                                 trace_moves=trace_moves)
         except gitlog.GitError as exc:
             raise ValueError(
                 f"Could not blame {rel}:{start_line}-{end_line} — the "
@@ -139,6 +149,14 @@ def why_code(
                 "uncommitted": top["uncommitted"],
                 "summary": headline,
             },
+            "blame_options": {
+                "ignore_whitespace": True,
+                "trace_moves": trace_moves,
+                "ignore_revs_file": (
+                    gitlog.IGNORE_REVS_FILE
+                    if gitlog.blame_ignore_revs_file(root) else None
+                ),
+            },
             **({"note": "Repository history is shallow — older commits "
                          "may be missing."}
                if gitlog.is_shallow(root) else {}),
@@ -156,7 +174,7 @@ def file_story(file: str, repo_path: str | None = None) -> dict:
     def go(root: str) -> dict:
         rel = gitlog.repo_relative(root, file)
         _require_file(root, rel)
-        fmt = gitlog.RS + gitlog.FS.join(["%H", "%an", "%ae", "%aI", "%s"])
+        fmt = gitlog.RS + gitlog.FS.join(["%H", "%aN", "%aE", "%aI", "%s"])
         raw = gitlog.git(
             root, "log", "--follow", f"--format={fmt}", "--name-status",
             "-n", str(MAX_LOG_COMMITS), "--", rel,
@@ -277,9 +295,17 @@ def who_knows(path: str, repo_path: str | None = None) -> dict:
     def go(root: str) -> dict:
         rel = gitlog.repo_relative(root, path)
         _require_file(root, rel)
-        commits = gitlog.log_commits(
-            root, ["--", rel] if rel != "." else [], MAX_LOG_COMMITS
-        )
+        full = root if rel == "." else os.path.join(root, rel)
+        is_file = os.path.isfile(full)
+        # For a single file, follow it across renames so its pre-rename
+        # history counts (git only supports --follow for one file).
+        if is_file:
+            log_args = ["--follow", "--", rel]
+        elif rel != ".":
+            log_args = ["--", rel]
+        else:
+            log_args = []
+        commits = gitlog.log_commits(root, log_args, MAX_LOG_COMMITS)
         if not commits:
             return {"error": f"No history found for '{rel}'."}
         by_author: dict[str, dict] = {}
@@ -304,41 +330,40 @@ def who_knows(path: str, repo_path: str | None = None) -> dict:
             "total_commits": total,
             "contributors": contributors[:10],
         }
+        result["follows_renames"] = is_file
         # Lines currently owned only makes sense for a single file.
-        full = root if rel == "." else f"{root}/{rel}"
-        import os
-
-        if os.path.isfile(full):
+        if is_file:
             if gitlog.is_binary_file(root, rel):
                 result["lines_note"] = (
                     "Binary file — current line ownership is not available."
                 )
+            elif (line_count := gitlog.count_lines(root, rel)) > MAX_BLAME_FILE:
+                # Checked before blaming: blaming a huge file only to
+                # throw the result away is the expensive part.
+                result["lines_note"] = (
+                    f"File has {line_count} lines (cap "
+                    f"{MAX_BLAME_FILE}) — line ownership skipped."
+                )
             else:
                 lines = gitlog.blame(root, rel)
-                if len(lines) > MAX_BLAME_FILE:
-                    result["lines_note"] = (
-                        f"File has {len(lines)} lines (cap "
-                        f"{MAX_BLAME_FILE}) — line ownership skipped."
-                    )
-                else:
-                    owned = Counter(
-                        line.get("author", "")
-                        for line in lines
-                        if line["sha"] != gitlog.ZERO_SHA
-                    )
-                    uncommitted = sum(
-                        1 for line in lines if line["sha"] == gitlog.ZERO_SHA
-                    )
-                    by_name = {e["author"]: e for e in contributors}
-                    for name, count in owned.items():
-                        if name in by_name:
-                            by_name[name]["lines_owned"] = count
-                            by_name[name]["lines_share_pct"] = round(
-                                100.0 * count / len(lines), 1
-                            )
-                    result["lines_total"] = len(lines)
-                    if uncommitted:
-                        result["uncommitted_lines"] = uncommitted
+                owned = Counter(
+                    line.get("author", "")
+                    for line in lines
+                    if line["sha"] != gitlog.ZERO_SHA
+                )
+                uncommitted = sum(
+                    1 for line in lines if line["sha"] == gitlog.ZERO_SHA
+                )
+                by_name = {e["author"]: e for e in contributors}
+                for name, count in owned.items():
+                    if name in by_name:
+                        by_name[name]["lines_owned"] = count
+                        by_name[name]["lines_share_pct"] = round(
+                            100.0 * count / len(lines), 1
+                        )
+                result["lines_total"] = len(lines)
+                if uncommitted:
+                    result["uncommitted_lines"] = uncommitted
         else:
             result["lines_note"] = (
                 "Directory path — line ownership is reported per file; "
@@ -358,7 +383,8 @@ def hotspots(
 ) -> dict:
     """The most-changed files in a period — where the churn (and often
     the risk) lives. Ranked by commit count, with the number of distinct
-    authors per file. `since` accepts git's date syntax (e.g. "30 days
+    authors per file. Renames are folded: a file's commits under earlier
+    names count toward its current name. `since` accepts git's date syntax (e.g. "30 days
     ago", "2026-01-01"); the default is the last 90 days, or all history
     when the repository is younger than that."""
 
@@ -378,34 +404,19 @@ def hotspots(
                 period = "last 90 days"
         else:
             period = f"since {since}"
-        args = [
-            "log", "--name-only", f"--pretty=format:{gitlog.RS}%H{gitlog.FS}%an",
-            "-n", str(MAX_LOG_COMMITS),
-        ]
+        extra: list[str] = []
         if since_used:
-            args.append(f"--since={since_used}")
+            extra.append(f"--since={since_used}")
         if rel and rel != ".":
-            args += ["--", rel]
-        raw = gitlog.git(root, *args)
+            extra += ["--", rel]
+        changes = gitlog.log_file_changes(root, extra, MAX_LOG_COMMITS)
         file_commits: Counter = Counter()
         file_authors: dict[str, set] = defaultdict(set)
-        commits_scanned = 0
-        for record in raw.split(gitlog.RS):
-            record = record.strip("\n")
-            if not record.strip():
-                continue
-            lines = record.splitlines()
-            header = lines[0].split(gitlog.FS)
-            if len(header) < 2:
-                continue
-            commits_scanned += 1
-            author = header[1]
-            for name in lines[1:]:
-                name = name.strip()
-                if not name:
-                    continue
+        commits_scanned = len(changes)
+        for change in changes:
+            for name in change["files"]:
                 file_commits[name] += 1
-                file_authors[name].add(author)
+                file_authors[name].add(change["author"])
         ranked = [
             {
                 "file": name,
@@ -419,8 +430,10 @@ def hotspots(
             "since": since_used,
             "commits_scanned": commits_scanned,
             "hotspots": ranked,
-            **({"note": "Repository history is shallow — hotspots only "
-                         "cover the fetched history."}
+            "note": "Renamed files are counted under their current name. "
+                    "Merge commits carry no file list and are not counted.",
+            **({"shallow_note": "Repository history is shallow — "
+                                 "hotspots only cover the fetched history."}
                if gitlog.is_shallow(root) else {}),
         }
 
@@ -436,32 +449,47 @@ def coupled_files(
     """Co-change analysis: which files most often change in the same
     commits as the given file? High coupling that isn't obvious from the
     code is hidden architecture. Reports co-change counts, the share of
-    the target file's commits, and a Jaccard similarity percentage."""
+    the target file's commits, and a Jaccard similarity percentage.
+
+    All counts come from one window of history — from the target's
+    oldest analysed commit (at most its last 200) to HEAD — so the
+    Jaccard numerator and denominator are measured over the same
+    commits. Renames are folded into each file's current name."""
 
     def go(root: str) -> dict:
         rel = gitlog.repo_relative(root, file)
         _require_file(root, rel)
-        target_shas = gitlog.git(
-            root, "log", "--format=%H", "-n", str(MAX_COCHANGE_COMMITS),
-            "--", rel,
-        ).splitlines()
-        target_shas = [s for s in target_shas if s]
-        total_target = len(target_shas)
+        # A single `git log` pass is cheap (~2s for 10k commits on
+        # Django), so scan deep enough that rarely-changed files in big
+        # repos still reach their MAX_COCHANGE_COMMITS sample.
+        changes = gitlog.log_file_changes(root, [], MAX_COCHANGE_SCAN)
+        # Newest first: the window ends at the target's
+        # MAX_COCHANGE_COMMITS-th most recent commit.
+        window_end = len(changes)
+        seen = 0
+        for i, change in enumerate(changes):
+            if rel in change["files"]:
+                seen += 1
+                if seen == MAX_COCHANGE_COMMITS:
+                    window_end = i + 1
+                    break
+        window = changes[:window_end]
+        target = [c for c in window if rel in c["files"]]
+        total_target = len(target)
         if total_target == 0:
             return {"error": f"No commits touch '{rel}'."}
         co_counts: Counter = Counter()
-        for sha in target_shas:
-            for name in gitlog.commit_files(root, sha):
+        for change in target:
+            for name in change["files"]:
                 if name != rel:
                     co_counts[name] += 1
+        file_totals: Counter = Counter()
+        for change in window:
+            for name in change["files"]:
+                file_totals[name] += 1
         coupled = []
         for name, co in co_counts.most_common(max(1, limit)):
-            total_other = len(
-                gitlog.git(
-                    root, "log", "--format=%H", "-n",
-                    str(MAX_LOG_COMMITS), "--", name,
-                ).splitlines()
-            )
+            total_other = file_totals[name]
             coupled.append(
                 {
                     "file": name,
@@ -475,12 +503,21 @@ def coupled_files(
                     "total_commits": total_other,
                 }
             )
+        oldest = window[-1]["sha"] if window else None
         return {
             "file": rel,
             "commits_touching_file": total_target,
+            "window": {
+                "commits_scanned": len(window),
+                "oldest_commit": archaeology.short_sha(oldest) if oldest else None,
+                "covers_full_history": window_end == len(changes)
+                                       and len(changes) < MAX_COCHANGE_SCAN,
+            },
             "coupled_files": coupled,
-            "note": "Merge commits contribute no file list (matching "
-                    "`git show`), so coupling through merges is not counted.",
+            "note": "Counts (including total_commits) are measured over "
+                    "the window above; renamed files are counted under "
+                    "their current name. Merge commits carry no file list "
+                    "and are not counted.",
         }
 
     return _run(repo_path, go)

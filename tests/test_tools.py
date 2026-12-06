@@ -139,8 +139,11 @@ def test_who_knows_file(repo):
     result = _call(server.who_knows, repo, path="main.py")
     assert "error" not in result
     by_name = {c["author"]: c for c in result["contributors"]}
-    assert by_name["Alice"]["commits"] == 1       # the rename commit
-    assert by_name["Bob"]["commits"] == 1
+    # Followed across the code.py -> main.py rename: c1 + rename (Alice),
+    # c2 + c4 (Bob).
+    assert by_name["Alice"]["commits"] == 2
+    assert by_name["Bob"]["commits"] == 2
+    assert result["follows_renames"] is True
     assert by_name["Alice"]["lines_owned"] == 3
     assert by_name["Bob"]["lines_owned"] == 3
     assert result["lines_total"] == 6
@@ -166,9 +169,11 @@ def test_hotspots_counts(repo):
     by_file = {h["file"]: h for h in result["hotspots"]}
     assert by_file["other.py"]["commits"] == 3
     assert by_file["other.py"]["authors"] == 2
-    assert by_file["main.py"]["commits"] == 2   # rename + c4
-    assert by_file["code.py"]["commits"] == 2   # c1 + c2 (pre-rename name)
-    assert result["hotspots"][0]["file"] == "other.py"
+    # Renames are folded: c1 + c2 (as code.py) + rename + c4.
+    assert by_file["main.py"]["commits"] == 4
+    assert by_file["main.py"]["authors"] == 2
+    assert "code.py" not in by_file
+    assert result["hotspots"][0]["file"] == "main.py"
 
 
 def test_hotspots_since_filter(repo):
@@ -185,16 +190,18 @@ def test_coupled_files_other(repo):
     assert "error" not in result
     assert result["commits_touching_file"] == 3
     by_file = {c["file"]: c for c in result["coupled_files"]}
-    assert by_file["main.py"]["co_changes"] == 1
-    assert by_file["main.py"]["jaccard_pct"] == 25.0
-    assert by_file["code.py"]["co_changes"] == 1
+    # c1 (as code.py) and c4 both touch other.py and main.py.
+    assert by_file["main.py"]["co_changes"] == 2
+    assert by_file["main.py"]["total_commits"] == 4
+    assert by_file["main.py"]["jaccard_pct"] == 40.0   # 2 / (3 + 4 - 2)
+    assert "code.py" not in by_file
 
 
 def test_coupled_files_main(repo):
     result = _call(server.coupled_files, repo, file="main.py")
     by_file = {c["file"]: c for c in result["coupled_files"]}
-    assert by_file["other.py"]["co_changes"] == 1
-    assert by_file["other.py"]["co_change_pct_of_target"] == 50.0
+    assert by_file["other.py"]["co_changes"] == 2
+    assert by_file["other.py"]["co_change_pct_of_target"] == 50.0  # 2 of 4
 
 
 # --- configuration / edge cases ----------------------------------------------------

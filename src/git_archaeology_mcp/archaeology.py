@@ -12,8 +12,14 @@ from .gitlog import ZERO_SHA
 BODY_EXCERPT_CHARS = 500
 
 
+# Metadata trailers left behind by SVN-to-git migrations (e.g. Django's
+# pre-2008 history ends every message with a git-svn-id line). They
+# carry no "why", so they are dropped from excerpts.
+_SVN_TRAILER_RE = re.compile(r"^\s*git-svn-id:.*$", re.M)
+
+
 def body_excerpt(body: str, limit: int = BODY_EXCERPT_CHARS) -> str:
-    body = (body or "").strip()
+    body = _SVN_TRAILER_RE.sub("", body or "").strip()
     if len(body) <= limit:
         return body
     return body[:limit].rstrip() + "…"
