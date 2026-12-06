@@ -71,6 +71,10 @@ Every tool returns structured JSON, and every failure mode — missing
 file, binary file, empty repository, shallow history, uncommitted lines —
 comes back as a clear result, never a crashed server.
 
+> **Windows note:** write repository paths in native form — `C:/path/to/repo`
+> or `C:\path\to\repo`. Git Bash style paths like `/c/path/to/repo` will not
+> resolve correctly.
+
 ## Quick start
 
 ```bash

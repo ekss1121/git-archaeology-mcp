@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "git-archaeology-mcp"
-version = "0.2.0"
+version = "0.2.1"
 description = "An MCP server that lets your AI agent do git archaeology: answer 'why is this code written this way?' by tracing blame, file history, commit stories, code ownership, hotspots, and co-change coupling — local git only, strictly read-only."
 readme = "README.md"
 license = { text = "MIT" }

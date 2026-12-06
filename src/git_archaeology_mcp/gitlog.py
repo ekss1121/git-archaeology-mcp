@@ -47,12 +47,11 @@ def resolve_repo(repo_path: str | None) -> str:
     candidate = os.path.realpath(os.path.expanduser(candidate))
     if not os.path.exists(candidate):
         raise ValueError(f"Repository path does not exist: {candidate}")
-    try:
-        top = run_git_at(
-            candidate, ["rev-parse", "--show-toplevel"], check=False
-        )
-    except GitError:
-        top = ""
+    # check=False turns a non-zero rev-parse exit into "", which is the
+    # only case that means "not a repository". GitError (timeout, git not
+    # found on PATH) propagates with its own message so users are not
+    # sent debugging the wrong thing.
+    top = run_git_at(candidate, ["rev-parse", "--show-toplevel"], check=False)
     if not top:
         raise ValueError(f"Not a git repository: {candidate}")
     return os.path.realpath(top)
@@ -121,6 +120,7 @@ def run_git_at(cwd: str, args: list[str], check: bool = True) -> str:
     try:
         proc = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             errors="replace",
