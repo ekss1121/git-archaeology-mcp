@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "git-archaeology-mcp"
+version = "0.1.0"
+description = "An MCP server that lets your AI agent do git archaeology: answer 'why is this code written this way?' by tracing blame, file history, commit stories, code ownership, hotspots, and co-change coupling — local git only, strictly read-only."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.2,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+git-archaeology-mcp = "git_archaeology_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/git_archaeology_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

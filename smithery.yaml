@@ -1,0 +1,23 @@
+# Smithery configuration file: https://smithery.ai/docs/build/publish
+
+startCommand:
+  type: stdio
+  configSchema:
+    # JSON Schema defining the configuration options for the MCP.
+    type: object
+    required:
+      - repoPath
+    properties:
+      repoPath:
+        type: string
+        description: Path to the local git repository to analyze
+  commandFunction:
+    # A JS function that produces the CLI command based on the given config to start the MCP on Smithery.
+    |-
+    (config) => ({
+      command: 'git-archaeology-mcp',
+      args: [],
+      env: { GIT_ARCHAEOLOGY_REPO: config.repoPath }
+    })
+  exampleConfig:
+    repoPath: /path/to/your/repo
