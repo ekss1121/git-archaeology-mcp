@@ -1,13 +1,30 @@
 name: Publish to PyPI
 
+# Publish once per GitHub release. (Triggering on tag pushes as well
+# would run a second publish for the same version, which PyPI rejects.)
 on:
   release:
     types: [published]
-  push:
-    tags: ["v*"]
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run tests
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+          pytest -q
+          python scripts/selftest.py
+
   publish:
+    needs: test
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

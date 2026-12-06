@@ -3,7 +3,6 @@
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/git-local%20CLI-F05032?logo=git&logoColor=white" alt="Local git CLI">
-  <img src="https://img.shields.io/badge/tests-28%20passing-brightgreen" alt="28 tests passing">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license">
   <img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server">
 </p>
@@ -123,8 +122,22 @@ Then just ask:
   than attributed to a commit.
 - Shallow clones are detected and flagged in results — the creation
   commit and rename chain may be incomplete there.
-- Merge commits contribute no file list to `coupled_files` (matching
-  `git show` behavior), so coupling through merges is not counted.
+- Blame (in `why_code` and `who_knows`) ignores whitespace-only changes,
+  traces moved or copied lines back to the commit that originally wrote
+  them (`git blame -w -M -C`), and skips the commits listed in
+  `.git-blame-ignore-revs` when that file exists — so mass reformats and
+  import reorders don't get credited as "the reason" for your code.
+- Author identities go through `.mailmap`, so one person committing under
+  several emails is counted once.
+- Renames are handled consistently: `file_story` and `who_knows` (for a
+  file) follow a file across renames, and `hotspots` and `coupled_files`
+  count a file's pre-rename commits under its current name.
+- `coupled_files` measures every count over one window of history — from
+  the target file's oldest analysed commit (at most its last 200) to
+  HEAD — so the Jaccard numerator and denominator cover the same commits.
+  The result reports that window.
+- Merge commits contribute no file list to `hotspots` or `coupled_files`
+  (matching `git log` behavior), so coupling through merges is not counted.
 
 ## Development
 
@@ -139,8 +152,8 @@ python scripts/selftest.py  # MCP handshake + tool list + error paths
 
 - [ ] `why_deleted`: find the commit that removed a line or function
 - [ ] Pickaxe search (`git log -S`) as a tool: "when was this string introduced?"
-- [ ] Author identity merging (same person, several emails)
-- [ ] Blame ignore-revs support (`.git-blame-ignore-revs`) for mass-reformat commits
+- [x] Author identity merging (same person, several emails) — via `.mailmap`
+- [x] Blame ignore-revs support (`.git-blame-ignore-revs`) for mass-reformat commits
 
 ## License
 

@@ -234,22 +234,63 @@ def parse_blame_porcelain(text: str) -> list[dict]:
     return entries
 
 
+IGNORE_REVS_FILE = ".git-blame-ignore-revs"
+
+
+def blame_ignore_revs_file(root: str) -> str | None:
+    """The repository's conventional ignore-revs file, if present."""
+    path = os.path.join(root, IGNORE_REVS_FILE)
+    return path if os.path.isfile(path) else None
+
+
 def blame(root: str, rel: str, start: int | None = None,
           end: int | None = None) -> list[dict]:
-    args = ["blame", "--porcelain"]
+    """Blame a file (or line range) the way a human doing archaeology
+    would want it: whitespace-only changes ignored (-w), and lines that
+    were moved or copied — within the file or from other files changed
+    in the same commit — attributed to the commit that originally wrote
+    them (-M -C) rather than to the commit that moved them. Commits
+    listed in .git-blame-ignore-revs (mass reformats, import reorders)
+    are skipped when that file exists; a `blame.ignoreRevsFile` setting
+    in the repo's own config is honored by git itself."""
+    base = ["blame", "--porcelain", "-w", "-M", "-C"]
+    tail: list[str] = []
     if start is not None and end is not None:
-        args += ["-L", f"{start},{end}"]
-    args += ["--", rel]
-    return parse_blame_porcelain(git(root, *args))
+        tail += ["-L", f"{start},{end}"]
+    tail += ["--", rel]
+    ignore = blame_ignore_revs_file(root)
+    if ignore:
+        try:
+            return parse_blame_porcelain(
+                git(root, *base, "--ignore-revs-file", ignore, *tail)
+            )
+        except GitError:
+            # Malformed ignore-revs file (e.g. an unknown SHA) or a git
+            # older than 2.23: fall back to a plain blame rather than
+            # failing the whole call.
+            pass
+    return parse_blame_porcelain(git(root, *base, *tail))
+
+
+def count_lines(root: str, rel: str) -> int:
+    """Line count of the working-tree copy, without running blame."""
+    with open(os.path.join(root, rel), "rb") as fh:
+        data = fh.read()
+    if not data:
+        return 0
+    return data.count(b"\n") + (0 if data.endswith(b"\n") else 1)
 
 
 # --- commit records ------------------------------------------------------------
 
+# %aN / %aE apply .mailmap, so one person committing under several
+# emails is counted once — and names match `git blame`, which applies
+# .mailmap too.
 # The record separator goes at the FRONT of the format: with a trailing
 # separator, anything git prints after the format (e.g. --name-status
 # blocks) lands inside the previous record and corrupts the split.
 _COMMIT_FORMAT = RS + FS.join(
-    ["%H", "%P", "%an", "%ae", "%aI", "%s", "%b"]
+    ["%H", "%P", "%aN", "%aE", "%aI", "%s", "%b"]
 )
 
 
@@ -379,3 +420,65 @@ def first_commit_date(root: str) -> datetime | None:
         return datetime.fromisoformat(info["date"])
     except ValueError:
         return None
+
+
+# --- rename-aware change log -----------------------------------------------------
+
+
+def _resolve(aliases: dict[str, str], name: str) -> str:
+    seen = set()
+    while name in aliases and name not in seen:
+        seen.add(name)
+        name = aliases[name]
+    return name
+
+
+def parse_name_status_log(text: str) -> list[dict]:
+    """Parse `git log -M --name-status --format=<RS>%H<FS>%aN` output
+    (newest first) into [{sha, author, files}], folding renames: every
+    path is reported under the name it has at the newest point of the
+    scanned history, so a file's pre-rename commits count toward its
+    current name instead of splitting it into two "different" files."""
+    aliases: dict[str, str] = {}
+    commits: list[dict] = []
+    for record in text.split(RS):
+        record = record.strip("\n")
+        if not record.strip():
+            continue
+        lines = record.splitlines()
+        header = lines[0].split(FS)
+        if len(header) < 2:
+            continue
+        files: list[str] = []
+        for entry in lines[1:]:
+            if not entry.strip():
+                continue
+            fields = entry.split("\t")
+            status = fields[0]
+            if status[:1] in ("R", "C") and len(fields) == 3:
+                old, new = fields[1], fields[2]
+                current = _resolve(aliases, new)
+                if status[:1] == "R" and old != current:
+                    # Older commits touching `old` belong to `current`.
+                    aliases[old] = current
+                name = current
+            elif len(fields) >= 2:
+                name = _resolve(aliases, fields[-1])
+            else:
+                continue
+            if name not in files:
+                files.append(name)
+        commits.append({"sha": header[0], "author": header[1],
+                        "files": files})
+    return commits
+
+
+def log_file_changes(root: str, extra_args: list[str],
+                     limit: int) -> list[dict]:
+    """Rename-aware per-commit file lists, newest first. Merge commits
+    carry no file list (git log's default), so they are not counted."""
+    raw = git(
+        root, "log", "-M", "--name-status",
+        f"--format={RS}%H{FS}%aN", "-n", str(limit), *extra_args,
+    )
+    return parse_name_status_log(raw)
