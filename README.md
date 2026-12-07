@@ -5,6 +5,7 @@
   <img src="https://img.shields.io/badge/git-local%20CLI-F05032?logo=git&logoColor=white" alt="Local git CLI">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license">
   <img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server">
+  <a href="https://glama.ai/mcp/servers/ekss1121/git-archaeology-mcp"><img src="https://glama.ai/mcp/servers/ekss1121/git-archaeology-mcp/badges/score.svg" alt="git-archaeology-mcp MCP server"></a>
 </p>
 
 <p align="center"><b>Every line of code has a past.</b></p>
@@ -165,6 +166,14 @@ python scripts/selftest.py  # MCP handshake + tool list + error paths
 - [ ] Pickaxe search (`git log -S`) as a tool: "when was this string introduced?"
 - [x] Author identity merging (same person, several emails) — via `.mailmap`
 - [x] Blame ignore-revs support (`.git-blame-ignore-revs`) for mass-reformat commits
+
+## Try it on Glama
+
+git-archaeology-mcp is listed on [Glama](https://glama.ai/mcp/servers/ekss1121/git-archaeology-mcp).
+On the listing page you can:
+
+- browse the server's tools and check its quality score
+- test the server online using [MCP Inspector](https://glama.ai/mcp/inspector), before installing anything
 
 ## License
 
